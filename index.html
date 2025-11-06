@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Player Word Duel</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font family -->
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f7f7f7; }
+        /* Custom Wordle Tile Colors */
+        .tile {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.5rem;
+            font-weight: bold;
+            text-transform: uppercase;
+            border: 2px solid #d3d6da;
+            transition: all 0.3s ease-in-out;
+            border-radius: 4px;
+        }
+        .correct {
+            background-color: #6aaa64 !important; /* Green */
+            color: white !important;
+            border-color: #6aaa64 !important;
+        }
+        .present {
+            background-color: #c9b458 !important; /* Yellow */
+            color: white !important;
+            border-color: #c9b458 !important;
+        }
+        .absent {
+            background-color: #787c7e !important; /* Dark Gray */
+            color: white !important;
+            border-color: #787c7e !important;
+        }
+        .empty {
+            background-color: transparent;
+            border-color: #d3d6da;
+            color: #1f2937;
+        }
+        .filled {
+            border-color: #878a8c;
+        }
+        .keyboard-button {
+            background-color: #d3d6da;
+            color: #1f2937;
+            border-radius: 4px;
+            padding: 8px 0;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background-color 0.1s;
+        }
+        .keyboard-button:hover {
+            background-color: #c0c3c6;
+        }
+        .kb-correct { background-color: #6aaa64 !important; color: white !important; }
+        .kb-present { background-color: #c9b458 !important; color: white !important; }
+        .kb-absent { background-color: #787c7e !important; color: white !important; }
+
+        /* Ensure responsive grid sizing */
+        .board-grid {
+            display: grid;
+            grid-template-rows: repeat(6, 1fr);
+            grid-gap: 8px;
+            padding: 10px;
+            max-width: 320px;
+            width: 90vw;
+            aspect-ratio: 5 / 6; /* Maintain aspect ratio for board */
+        }
+        .row-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            grid-gap: 8px;
+            height: 100%;
+        }
+        .keyboard-row {
+            display: grid;
+            grid-gap: 6px;
+            width: 100%;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4">
+
+    <!-- Header -->
+    <header class="w-full max-w-2xl text-center pb-4 border-b border-gray-300 mb-6">
+        <h1 class="text-4xl font-extrabold text-gray-800 tracking-wider">WORD DUEL</h1>
+        <p id="game-status-message" class="mt-2 text-xl font-semibold text-blue-600"></p>
+        <p id="user-info" class="text-sm text-gray-500 mt-1"></p>
+    </header>
+
+    <!-- Main Game Content -->
+    <main class="w-full max-w-4xl flex flex-col lg:flex-row gap-6 justify-center items-start">
+        
+        <!-- Player 1 Board -->
+        <div class="flex flex-col items-center w-full lg:w-1/2">
+            <h2 id="p1-name-display" class="text-2xl font-bold mb-3 text-gray-700">Player 1 (You)</h2>
+            <div id="p1-board" class="board-grid">
+                <!-- Tiles will be rendered here -->
+            </div>
+        </div>
+
+        <!-- Player 2 Board (or Other Player's Board) -->
+        <div class="flex flex-col items-center w-full lg:w-1/2 mt-6 lg:mt-0">
+            <h2 id="p2-name-display" class="text-2xl font-bold mb-3 text-gray-700"></h2>
+            <div id="p2-board" class="board-grid">
+                <!-- Tiles will be rendered here -->
+            </div>
+        </div>
+    </main>
+
+    <!-- Input and Keyboard -->
+    <div class="w-full max-w-xl mt-8 flex flex-col items-center">
+        <!-- Message Box for Feedback -->
+        <div id="message-box" class="h-10 text-lg font-medium text-red-600 mb-4"></div>
+
+        <!-- Keyboard Grid -->
+        <div id="keyboard" class="w-full p-2 bg-white rounded-lg shadow-lg">
+            <!-- Keyboard rows will be rendered here -->
+        </div>
+
+        <!-- Game Control Button -->
+        <button id="reset-button" class="mt-6 px-6 py-3 bg-indigo-600 text-white font-bold rounded-lg shadow-md hover:bg-indigo-700 transition duration-150" style="display: none;">
+            Start New Duel
+        </button>
+    </div>
+
+    <!-- Firebase Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, onSnapshot, collection, query, where, addDoc, getDocs, setDoc, runTransaction, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Set Firebase Log Level
+        setLogLevel('Debug');
+
+        // Global Variables from Canvas Environment (MANDATORY USE)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-word-duel-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        if (!firebaseConfig) {
+            alert('Firebase configuration is missing. Cannot initialize app.');
+            return;
+        }
+
+        // --- Firebase Initialization and Auth ---
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        let userId = null;
+        let isAuthReady = false;
+        let unsubscribeGame = null;
+
+        // Game Constants
+        const GUESS_COUNT = 6;
+        const WORD_LENGTH = 5;
+        const WORD_LIST = [
+            'PARER', 'FOYER', 'CATCH', 'JOKER', 'MUMMY', 'COYLY', 'TRITE', 'FOUND',
+            'TACIT', 'RIPER', 'JUDGE', 'CATER', 'JAZZY', 'NANNY', 'KNOLL', 'SMITE',
+            'ATOLL', 'PINEY', 'NATAL', 'TRYST'
+        ];
+        const KEYBOARD_ROWS = [
+            ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+            ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+            ['ENTER', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 'BACKSPACE']
+        ];
+        
+        // Local State
+        let gameId = null;
+        let playerNumber = null; // 'p1' or 'p2'
+        let currentGuess = '';
+        let gameData = null; // Stores current Firestore data
+
+        // DOM Elements
+        const statusMessageEl = document.getElementById('game-status-message');
+        const userInfoEl = document.getElementById('user-info');
+        const p1NameEl = document.getElementById('p1-name-display');
+        const p2NameEl = document.getElementById('p2-name-display');
+        const p1BoardEl = document.getElementById('p1-board');
+        const p2BoardEl = document.getElementById('p2-board');
+        const keyboardEl = document.getElementById('keyboard');
+        const messageBoxEl = document.getElementById('message-box');
+        const resetButton = document.getElementById('reset-button');
+
+        // Utility Functions
+        const getRandomWord = () => WORD_LIST[Math.floor(Math.random() * WORD_LIST.length)];
+        const generateTempName = () => 'Guest-' + Math.random().toString(36).substring(2, 7).toUpperCase();
+        const getGameCollectionRef = () => collection(db, `/artifacts/${appId}/public/data/wordle_games`);
+
+        // --- Auth & Game Setup Functions ---
+
+        /** Authenticates the user and sets up the game environment. */
+        async function setupAuthAndGame() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Firebase Auth failed:", error);
+            }
+
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    userId = user.uid;
+                    isAuthReady = true;
+                    userInfoEl.textContent = `User ID: ${userId}`;
+                    initializeGame();
+                } else {
+                    userInfoEl.textContent = 'Awaiting authentication...';
+                }
+            });
+        }
+
+        /** Initializes the game by finding an existing game or creating a new one. */
+        async function initializeGame() {
+            if (!isAuthReady || unsubscribeGame) return;
+
+            const gamesRef = getGameCollectionRef();
+            const q = query(gamesRef, where('status', '==', 'waiting'));
+
+            try {
+                // 1. Check for an existing waiting game
+                const snapshot = await getDocs(q);
+                
+                if (snapshot.docs.length > 0) {
+                    // Found a waiting game, join as Player 2
+                    const gameDoc = snapshot.docs[0];
+                    gameId = gameDoc.id;
+                    await joinGame(gameDoc.ref);
+                } else {
+                    // No waiting game, create a new one as Player 1
+                    await createNewGame(gamesRef);
+                }
+
+                // 2. Start listening to the game state
+                if (gameId) {
+                    startRealtimeListener(doc(gamesRef, gameId));
+                }
+            } catch (error) {
+                console.error("Error initializing game:", error);
+                displayMessage('Error connecting to the game server.', 'error');
+            }
+        }
+        
+        /** Joins an existing game as Player 2. */
+        async function joinGame(gameRef) {
+            console.log("Joining game as P2.");
+            playerNumber = 'p2';
+            const name = generateTempName();
+            const p2Data = {
+                userId: userId,
+                name: name,
+                guesses: [],
+                isFinished: false,
+                isWinner: false,
+                guessCount: 0
+            };
+
+            await runTransaction(db, async (transaction) => {
+                const docSnap = await transaction.get(gameRef);
+                if (!docSnap.exists() || docSnap.data().status !== 'waiting') {
+                    throw "Game no longer waiting or does not exist. Try refreshing.";
+                }
+
+                transaction.update(gameRef, {
+                    p2: p2Data,
+                    status: 'active'
+                });
+            });
+        }
+
+        /** Creates a new game as Player 1. */
+        async function createNewGame(gamesRef) {
+            console.log("Creating new game as P1.");
+            playerNumber = 'p1';
+            const name = generateTempName();
+            const targetWord = getRandomWord();
+
+            const newGameData = {
+                targetWord: targetWord,
+                status: 'waiting',
+                p1: {
+                    userId: userId,
+                    name: name,
+                    guesses: [],
+                    isFinished: false,
+                    isWinner: false,
+                    guessCount: 0
+                },
+                p2: null,
+                revealResults: false,
+                createdAt: new Date().toISOString()
+            };
+
+            const docRef = await addDoc(gamesRef, newGameData);
+            gameId = docRef.id;
+        }
+
+        /** Starts the Firestore real-time listener. */
+        function startRealtimeListener(gameRef) {
+            if (unsubscribeGame) unsubscribeGame(); // Clear old listener
+
+            unsubscribeGame = onSnapshot(gameRef, (doc) => {
+                if (doc.exists()) {
+                    gameData = doc.data();
+                    renderGame();
+                } else {
+                    console.warn("Game document disappeared.");
+                    gameData = null;
+                    statusMessageEl.textContent = 'Game Ended or Deleted.';
+                }
+            }, (error) => {
+                console.error("Snapshot error:", error);
+                displayMessage('Error listening to game changes.', 'error');
+            });
+        }
+
+        // --- Game Logic Functions ---
+
+        /** Calculates the Wordle result for a guess. */
+        function checkGuess(guess, target) {
+            const result = Array(WORD_LENGTH).fill('absent');
+            const targetMap = {};
+            for (const char of target) {
+                targetMap[char] = (targetMap[char] || 0) + 1;
+            }
+
+            // First pass: Find 'correct' (green)
+            for (let i = 0; i < WORD_LENGTH; i++) {
+                if (guess[i] === target[i]) {
+                    result[i] = 'correct';
+                    targetMap[guess[i]]--;
+                }
+            }
+
+            // Second pass: Find 'present' (yellow)
+            for (let i = 0; i < WORD_LENGTH; i++) {
+                if (result[i] !== 'correct') {
+                    const char = guess[i];
+                    if (targetMap[char] > 0) {
+                        result[i] = 'present';
+                        targetMap[char]--;
+                    }
+                }
+            }
+            return result;
+        }
+
+        /** Submits the current guess to Firestore. */
+        async function submitGuess() {
+            if (!gameData || !playerNumber || currentGuess.length !== WORD_LENGTH || gameData[playerNumber].isFinished) {
+                return;
+            }
+            
+            displayMessage('', 'info'); // Clear message box
+
+            const gameRef = doc(getGameCollectionRef(), gameId);
+            const targetWord = gameData.targetWord;
+            const guessUpper = currentGuess.toUpperCase();
+            
+            const results = checkGuess(guessUpper, targetWord);
+            const isWinner = results.every(r => r === 'correct');
+            
+            const playerPath = playerNumber;
+            const newGuesses = [...gameData[playerNumber].guesses, { word: guessUpper, results: results }];
+            const newGuessCount = newGuesses.length;
+            let isFinished = isWinner || newGuessCount >= GUESS_COUNT;
+
+            currentGuess = ''; // Clear input immediately
+            
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const docSnap = await transaction.get(gameRef);
+                    if (!docSnap.exists()) throw "Game does not exist.";
+                    
+                    const updatedData = docSnap.data();
+                    const otherPlayer = playerNumber === 'p1' ? 'p2' : 'p1';
+
+                    // Update current player's state
+                    const updateObj = {
+                        [`${playerPath}.guesses`]: newGuesses,
+                        [`${playerPath}.isFinished`]: isFinished,
+                        [`${playerPath}.isWinner`]: isWinner,
+                        [`${playerPath}.guessCount`]: newGuessCount,
+                    };
+                    
+                    // Check if both players are finished to reveal results
+                    if (isFinished) {
+                        const otherPlayerFinished = updatedData[otherPlayer] && updatedData[otherPlayer].isFinished;
+                        if (otherPlayerFinished) {
+                            updateObj.revealResults = true;
+                            updateObj.status = 'finished';
+                        }
+                    }
+
+                    transaction.update(gameRef, updateObj);
+                });
+            } catch (error) {
+                console.error("Transaction failed:", error);
+                displayMessage('Error submitting guess. Try again.', 'error');
+            }
+        }
+
+
+        // --- UI & Rendering Functions ---
+
+        /** Main function to render the game state based on gameData. */
+        function renderGame() {
+            if (!gameData || !playerNumber) {
+                statusMessageEl.textContent = 'Loading game...';
+                return;
+            }
+
+            const isP1 = playerNumber === 'p1';
+            const myPlayerKey = playerNumber;
+            const otherPlayerKey = isP1 ? 'p2' : 'p1';
+            const myData = gameData[myPlayerKey];
+            const otherData = gameData[otherPlayerKey];
+            const reveal = gameData.revealResults;
+            const isMyTurn = !myData.isFinished;
+            
+            // 1. Update Game Status
+            if (gameData.status === 'waiting') {
+                statusMessageEl.textContent = 'Waiting for Player 2 to join... Share your User ID!';
+                resetButton.style.display = 'none';
+            } else if (gameData.status === 'active') {
+                statusMessageEl.textContent = 'Game Active! Good luck!';
+                resetButton.style.display = 'none';
+            } else if (gameData.status === 'finished') {
+                statusMessageEl.textContent = 'Game Finished! View results below.';
+                resetButton.style.display = 'block';
+            }
+            
+            // 2. Update Names
+            const p1Name = gameData.p1 ? gameData.p1.name : 'Waiting...';
+            const p2Name = gameData.p2 ? gameData.p2.name : 'Waiting...';
+
+            p1NameEl.textContent = `${p1Name} ${isP1 ? '(You)' : ''} - Guesses: ${gameData.p1.guesses.length}/${GUESS_COUNT}`;
+            p2NameEl.textContent = `${p2Name} ${!isP1 && gameData.p2 ? '(You)' : ''} - Guesses: ${gameData.p2 ? gameData.p2.guesses.length : '0'}/${GUESS_COUNT}`;
+            p2NameEl.style.color = gameData.p2 ? '#374151' : '#ef4444'; // Red if P2 is not yet joined
+
+            // 3. Render Boards
+            renderBoard(p1BoardEl, gameData.p1, isP1, reveal);
+            renderBoard(p2BoardEl, gameData.p2, !isP1, reveal);
+
+            // 4. Handle End Game
+            if (reveal) {
+                handleReveal(myData, otherData);
+            } else if (myData.isFinished) {
+                statusMessageEl.textContent = 'You finished! Waiting for other player to complete...';
+            }
+
+            // 5. Render Keyboard
+            renderKeyboard(myData.guesses);
+        }
+
+        /** Renders a single board (either the current player's or the opponent's). */
+        function renderBoard(boardEl, player, isMyBoard, reveal) {
+            boardEl.innerHTML = '';
+            
+            if (!player) {
+                boardEl.innerHTML = '<div class="text-gray-500 p-4">Waiting for player...</div>';
+                return;
+            }
+
+            const currentGuesses = player.guesses;
+            const currentGuessWord = isMyBoard ? currentGuess : '';
+
+            for (let i = 0; i < GUESS_COUNT; i++) {
+                const row = document.createElement('div');
+                row.className = 'row-grid';
+                
+                for (let j = 0; j < WORD_LENGTH; j++) {
+                    const tile = document.createElement('div');
+                    tile.className = 'tile text-gray-800';
+
+                    if (i < currentGuesses.length) {
+                        // Guessed row
+                        const guessData = currentGuesses[i];
+                        tile.textContent = guessData.word[j];
+                        
+                        if (reveal || isMyBoard) {
+                            // Revealed: use actual colors
+                            tile.classList.add(guessData.results[j]);
+                        } else {
+                            // Masked: use neutral filled style
+                            tile.classList.add('absent');
+                        }
+                    } else if (isMyBoard && i === currentGuesses.length) {
+                        // Current editing row (only for my board)
+                        tile.textContent = currentGuessWord[j] || '';
+                        tile.classList.add(currentGuessWord[j] ? 'filled' : 'empty');
+                    } else {
+                        // Empty row
+                        tile.classList.add('empty');
+                    }
+                    row.appendChild(tile);
+                }
+                boardEl.appendChild(row);
+            }
+        }
+
+        /** Renders the on-screen keyboard. */
+        function renderKeyboard(guesses) {
+            keyboardEl.innerHTML = '';
+            const keyStatus = {};
+
+            // Calculate keyboard status from all submitted guesses
+            guesses.forEach(guess => {
+                guess.word.split('').forEach((char, index) => {
+                    const status = guess.results[index];
+                    if (status === 'correct') {
+                        keyStatus[char] = 'correct';
+                    } else if (status === 'present' && keyStatus[char] !== 'correct') {
+                        keyStatus[char] = 'present';
+                    } else if (status === 'absent' && !keyStatus[char]) {
+                        keyStatus[char] = 'absent';
+                    }
+                });
+            });
+
+            KEYBOARD_ROWS.forEach(rowKeys => {
+                const row = document.createElement('div');
+                row.className = `keyboard-row ${rowKeys.length === 9 ? 'grid-cols-[1.5fr_repeat(7,_1fr)_1.5fr]' : `grid-cols-${rowKeys.length}`} mb-2`;
+
+                rowKeys.forEach(key => {
+                    const button = document.createElement('button');
+                    button.textContent = key;
+                    button.className = 'keyboard-button text-xs md:text-base';
+                    button.dataset.key = key;
+
+                    const status = keyStatus[key];
+                    if (status) {
+                        button.classList.remove('bg-gray-300');
+                        button.classList.add(`kb-${status}`);
+                    }
+
+                    if (key === 'ENTER' || key === 'BACKSPACE') {
+                        button.style.fontSize = '12px';
+                    }
+                    
+                    button.onclick = () => handleKeyInput(key);
+                    row.appendChild(button);
+                });
+                keyboardEl.appendChild(row);
+            });
+        }
+
+        /** Handles the final results reveal. */
+        function handleReveal(myData, otherData) {
+            let message = `The word was: ${gameData.targetWord}. `;
+            let winner = null;
+
+            if (myData.isWinner && otherData.isWinner) {
+                // Tiebreaker: fewer guesses wins
+                if (myData.guessCount < otherData.guessCount) {
+                    message += 'YOU won on guess count!';
+                } else if (otherData.guessCount < myData.guessCount) {
+                    message += `${otherData.name} won on guess count!`;
+                } else {
+                    message += 'It\'s a TIE!';
+                }
+            } else if (myData.isWinner) {
+                message += 'YOU won!';
+            } else if (otherData.isWinner) {
+                message += `${otherData.name} won!`;
+            } else {
+                message += 'Neither of you found the word!';
+            }
+
+            statusMessageEl.textContent = message;
+            displayMessage('Results Revealed!', 'info');
+        }
+
+        /** Displays a temporary message in the message box. */
+        function displayMessage(message, type = 'info') {
+            messageBoxEl.textContent = message;
+            messageBoxEl.className = 'h-10 text-lg font-medium mb-4';
+            if (type === 'error') {
+                messageBoxEl.classList.add('text-red-600');
+            } else {
+                messageBoxEl.classList.add('text-green-600');
+            }
+
+            // Clear after 3 seconds
+            if (message) {
+                setTimeout(() => {
+                    messageBoxEl.textContent = '';
+                }, 3000);
+            }
+        }
+
+        // --- Event Handlers ---
+
+        /** Global listener for physical keyboard input. */
+        document.addEventListener('keydown', (event) => {
+            handleKeyInput(event.key.toUpperCase());
+        });
+
+        /** Processes a key press (physical or virtual). */
+        function handleKeyInput(key) {
+            if (!gameData || !playerNumber || gameData[playerNumber].isFinished) {
+                return;
+            }
+
+            const char = key.toUpperCase();
+
+            if (char === 'ENTER') {
+                if (currentGuess.length === WORD_LENGTH) {
+                    submitGuess();
+                } else {
+                    displayMessage('Guess must be 5 letters!', 'error');
+                }
+            } else if (char === 'BACKSPACE' || char === 'DELETE') {
+                currentGuess = currentGuess.slice(0, -1);
+                renderBoard(p1BoardEl, gameData.p1, playerNumber === 'p1', gameData.revealResults); // Re-render my board
+            } else if (char.length === 1 && char >= 'A' && char <= 'Z') {
+                if (currentGuess.length < WORD_LENGTH) {
+                    currentGuess += char;
+                    renderBoard(p1BoardEl, gameData.p1, playerNumber === 'p1', gameData.revealResults); // Re-render my board
+                }
+            }
+        }
+
+        /** Handles the reset button click to create a new game. */
+        resetButton.onclick = async () => {
+             if (unsubscribeGame) {
+                unsubscribeGame();
+                unsubscribeGame = null;
+            }
+            gameId = null;
+            playerNumber = null;
+            currentGuess = '';
+            gameData = null;
+            resetButton.style.display = 'none';
+            p1BoardEl.innerHTML = '';
+            p2BoardEl.innerHTML = '';
+            messageBoxEl.textContent = '';
+            
+            // Re-initialize to find or create a new game
+            await initializeGame();
+        };
+
+        // --- Start Application ---
+        setupAuthAndGame();
+
+    </script>
+</body>
+</html>
